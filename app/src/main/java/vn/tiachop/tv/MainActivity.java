@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
     static final String DEFAULT_KEY="AIzaSyCnvOsd-5KLCyQAa-kpw1-wRlMdwHIo7xA";
     volatile long lastHeartbeat=0;
     String qrCacheId="", qrCache="";
-    String tvId(){return prefs.getString("device","TV_01");}
+    String tvId(){String saved=prefs.getString("autoUid","");return saved.isEmpty()?"Đang tạo mã TV":"TVA_"+saved;}
     Bitmap qrBitmap(String device) throws Exception {
         String url="https://cmhnst.github.io/TiaChop-TV/?tv="+device;
         BitMatrix bits=new MultiFormatWriter().encode(url,BarcodeFormat.QR_CODE,320,320);
@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     }
     String qrData(){
         String device=tvId();
+        if(!device.startsWith("TVA_"))return "";
         if(device.equals(qrCacheId))return qrCache;
         try{Bitmap b=qrBitmap(device);ByteArrayOutputStream out=new ByteArrayOutputStream();b.compress(Bitmap.CompressFormat.PNG,100,out);b.recycle();qrCache="data:image/png;base64,"+android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP);qrCacheId=device;return qrCache;}catch(Exception e){return "";}
     }
@@ -53,7 +54,7 @@ public class MainActivity extends Activity {
     volatile String idToken="", refreshToken="", uid="";
     volatile long expiry=0;
     volatile int cloudGeneration=0;
-    volatile String cloudStatus="Chưa cấu hình";
+    volatile String cloudStatus="Đang tự kết nối";
     volatile String lastCloud="";
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
@@ -92,35 +93,47 @@ public class MainActivity extends Activity {
     synchronized void update(JSONObject j){state=j;prefs.edit().putString("state",j.toString()).apply();render();}
     void settings(){
         LinearLayout p=new LinearLayout(this);p.setOrientation(1);p.setPadding(32,12,32,12);
-        TextView info=new TextView(this);
-        info.setText("ID TV: "+tvId()+"\nCloud: "+cloudStatus+"\nQuét mã QR bằng camera website để chọn TV. Cần đăng nhập cùng tài khoản.");
-        p.addView(info);
-        ImageView qr=new ImageView(this);
-        try{qr.setImageBitmap(qrBitmap(tvId()));}catch(Exception ignored){}
-        LinearLayout.LayoutParams qrParams=new LinearLayout.LayoutParams(220,220);
-        qrParams.gravity=Gravity.CENTER_HORIZONTAL;qrParams.setMargins(0,8,0,8);p.addView(qr,qrParams);
+        TextView info=new TextView(this);info.setText("ID TV: "+tvId()+"\nCloud: "+cloudStatus+"\nQuét QR trên website đã đăng nhập để điều khiển.");p.addView(info);
+        if(tvId().startsWith("TVA_")){ImageView qr=new ImageView(this);try{qr.setImageBitmap(qrBitmap(tvId()));}catch(Exception ignored){}
+        LinearLayout.LayoutParams q=new LinearLayout.LayoutParams(240,240);q.gravity=Gravity.CENTER_HORIZONTAL;p.addView(qr,q);}
         TextView lanInfo=new TextView(this);lanInfo.setText("Cùng Wi-Fi: http://"+localAddress()+":8765\nMã ghép nối LAN: "+pin);p.addView(lanInfo);
-        EditText db=field(p,"URL Realtime Database (https://...firebaseio.com)",prefs.getString("db",DEFAULT_DB),false);
-        EditText key=field(p,"Firebase Web API key",prefs.getString("key",DEFAULT_KEY),false);
-        EditText email=field(p,"Email Firebase",prefs.getString("email",""),false);
-        EditText pass=field(p,"Mật khẩu (không lưu trên TV)","",true);
-        EditText device=field(p,"ID TV",prefs.getString("device","TV_01"),false);
-        ScrollView scroll=new ScrollView(this);scroll.addView(p);
-        new AlertDialog.Builder(this).setTitle("Tia Chớp TV – Kết nối").setView(scroll).setPositiveButton("Kết nối Cloud",(d,w)->{
-            String base=db.getText().toString().trim().replaceAll("/+$","");
-            String dev=device.getText().toString().trim();
-            if(!base.matches("https://[A-Za-z0-9.-]+\\.(firebaseio\\.com|firebasedatabase\\.app)")||!dev.matches("[A-Za-z0-9_-]{1,40}")){Toast.makeText(this,"URL Firebase hoặc ID TV không hợp lệ",Toast.LENGTH_LONG).show();return;}
-            prefs.edit().putString("db",base).putString("key",key.getText().toString().trim()).putString("email",email.getText().toString().trim()).putString("device",dev).apply();
-            String secret=pass.getText().toString(), account=email.getText().toString().trim();
-            int generation=++cloudGeneration; idToken="";refreshToken="";uid="";lastCloud="";lastHeartbeat=0;setCloudStatus("Đang đăng nhập");render();
-            cloud.execute(()->{try{JSONObject body=new JSONObject().put("email",account).put("password",secret).put("returnSecureToken",true);
-               JSONObject r=request("POST","https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key="+URLEncoder.encode(prefs.getString("key",DEFAULT_KEY),"UTF-8"),body.toString(),"application/json");
-               if(generation!=cloudGeneration)return;
-               idToken=r.getString("idToken");refreshToken=r.getString("refreshToken");uid=r.getString("localId");expiry=System.currentTimeMillis()+3500000;setCloudStatus("Đã kết nối");ui.post(()->Toast.makeText(this,"Đã đăng nhập Firebase",Toast.LENGTH_LONG).show());
-            }catch(Exception ex){if(generation==cloudGeneration){setCloudStatus("Đăng nhập thất bại");ui.post(()->Toast.makeText(this,"Đăng nhập Firebase thất bại",Toast.LENGTH_LONG).show());}}});
-        }).setNegativeButton("Đóng",null).setNeutralButton("Ngắt Cloud",(d,w)->{cloudGeneration++;idToken="";refreshToken="";uid="";setCloudStatus("Đã ngắt");}).show();
+        new AlertDialog.Builder(this).setTitle("Tia Chớp TV – Ghép nối").setView(p).setPositiveButton("Đóng",null).setNeutralButton("Kết nối lại",(d,w)->cloud.execute(()->{lastHeartbeat=0;pollCloud();})).show();
     }
-    EditText field(LinearLayout p,String hint,String value,boolean password){EditText f=new EditText(this);f.setHint(hint);f.setText(value);f.setSingleLine();if(password)f.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);p.addView(f);return f;}
+    javax.crypto.SecretKey sessionKey() throws Exception {
+        java.security.KeyStore ks=java.security.KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+        if(!ks.containsAlias("tiachop-device-session")){
+            javax.crypto.KeyGenerator kg=javax.crypto.KeyGenerator.getInstance("AES","AndroidKeyStore");
+            kg.init(new android.security.keystore.KeyGenParameterSpec.Builder("tiachop-device-session",android.security.keystore.KeyProperties.PURPOSE_ENCRYPT|android.security.keystore.KeyProperties.PURPOSE_DECRYPT).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE).build());kg.generateKey();
+        }
+        return (javax.crypto.SecretKey)ks.getKey("tiachop-device-session",null);
+    }
+    void saveSession(String token,String deviceUid)throws Exception{
+        javax.crypto.Cipher c=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");c.init(javax.crypto.Cipher.ENCRYPT_MODE,sessionKey());
+        byte[] iv=c.getIV(), b=c.doFinal(token.getBytes(StandardCharsets.UTF_8));
+        String value=android.util.Base64.encodeToString(iv,android.util.Base64.NO_WRAP)+":"+android.util.Base64.encodeToString(b,android.util.Base64.NO_WRAP);
+        if(!prefs.edit().putString("autoSession",value).putString("autoUid",deviceUid).commit())throw new IOException("Không lưu được phiên thiết bị");
+    }
+    String restoreSession()throws Exception{
+        String value=prefs.getString("autoSession","");if(value.isEmpty())return "";
+        String[] pair=value.split(":",2);javax.crypto.Cipher c=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(javax.crypto.Cipher.DECRYPT_MODE,sessionKey(),new javax.crypto.spec.GCMParameterSpec(128,android.util.Base64.decode(pair[0],android.util.Base64.DEFAULT)));
+        return new String(c.doFinal(android.util.Base64.decode(pair[1],android.util.Base64.DEFAULT)),StandardCharsets.UTF_8);
+    }
+    void authenticate()throws Exception{
+        if(!idToken.isEmpty()&&System.currentTimeMillis()<expiry)return;
+        if(refreshToken.isEmpty()){try{refreshToken=restoreSession();}catch(Exception e){prefs.edit().remove("autoSession").remove("autoUid").apply();}}
+        JSONObject r;
+        String newToken,newRefresh,newUid;
+        if(refreshToken.isEmpty()){
+            r=request("POST","https://identitytoolkit.googleapis.com/v1/accounts:signUp?key="+URLEncoder.encode(DEFAULT_KEY,"UTF-8"),new JSONObject().put("returnSecureToken",true).toString(),"application/json");
+            newToken=r.getString("idToken");newRefresh=r.getString("refreshToken");newUid=r.getString("localId");
+        }else{
+            r=request("POST","https://securetoken.googleapis.com/v1/token?key="+URLEncoder.encode(DEFAULT_KEY,"UTF-8"),"grant_type=refresh_token&refresh_token="+URLEncoder.encode(refreshToken,"UTF-8"),"application/x-www-form-urlencoded");
+            newToken=r.getString("id_token");newRefresh=r.getString("refresh_token");newUid=r.getString("user_id");
+        }
+        if(!newUid.matches("[A-Za-z0-9_-]{10,36}"))throw new IOException("ID thiết bị không hợp lệ");
+        refreshToken=newRefresh;saveSession(newRefresh,newUid);uid=newUid;idToken=newToken;expiry=System.currentTimeMillis()+3500000;render();
+    }
     JSONObject request(String method,String url,String body,String type)throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();c.setConnectTimeout(8000);c.setReadTimeout(8000);c.setRequestMethod(method);
         c.setInstanceFollowRedirects(false);
@@ -128,27 +141,20 @@ public class MainActivity extends Activity {
         if(c.getResponseCode()!=200)throw new IOException("HTTP "+c.getResponseCode());try(InputStream in=c.getInputStream()){String str=new String(readLimited(in,4*1024*1024),StandardCharsets.UTF_8);return str.equals("null")?null:new JSONObject(str);}}finally{c.disconnect();}
     }
     void pollCloud(){
-        if(idToken.isEmpty()||!running)return;
-        int generation=cloudGeneration;
+        if(!running)return;
         try{
-            if(System.currentTimeMillis()>expiry){JSONObject t=request("POST","https://securetoken.googleapis.com/v1/token?key="+URLEncoder.encode(prefs.getString("key",DEFAULT_KEY),"UTF-8"),"grant_type=refresh_token&refresh_token="+URLEncoder.encode(refreshToken,"UTF-8"),"application/x-www-form-urlencoded");if(generation!=cloudGeneration)return;idToken=t.getString("id_token");refreshToken=t.getString("refresh_token");expiry=System.currentTimeMillis()+3500000;}
-            String root=prefs.getString("db",DEFAULT_DB)+"/users/"+uid+"/devices/"+tvId();
+            authenticate();
+            String root=DEFAULT_DB+"/pairedDevices/"+uid;
             String auth="?auth="+URLEncoder.encode(idToken,"UTF-8");
-            String url=root+".json"+auth;
             if(System.currentTimeMillis()-lastHeartbeat>10000){
-                JSONObject heartbeat=new JSONObject().put("at",new JSONObject().put(".sv","timestamp")).put("version","2.0");
-                request("PUT",root+"/presence.json"+auth,heartbeat.toString(),"application/json");
-                if(generation!=cloudGeneration)return;
-                lastHeartbeat=System.currentTimeMillis();
+                JSONObject heartbeat=new JSONObject().put("at",new JSONObject().put(".sv","timestamp")).put("version","3.0");
+                request("PUT",root+"/presence.json"+auth,heartbeat.toString(),"application/json");lastHeartbeat=System.currentTimeMillis();
             }
-            JSONObject j=request("GET",url,null,null);
-            if(generation!=cloudGeneration)return;
-            if(j!=null){
-                j.remove("presence");
-                if(j.has("mode")&&!j.toString().equals(lastCloud)){lastCloud=j.toString();update(j);}
-            }
-            setCloudStatus("Đã kết nối");
-        }catch(Exception e){setCloudStatus("Mất kết nối / kiểm tra Firebase");}
+            JSONObject j=request("GET",root+".json"+auth,null,null);
+            if(j!=null){j.remove("presence");if(j.has("mode")&&!j.toString().equals(lastCloud)){lastCloud=j.toString();update(j);}}
+            setCloudStatus("Đã kết nối • Quét QR để điều khiển");
+        }catch(Exception e){if(e.getMessage()!=null&&e.getMessage().contains("HTTP 401")){expiry=0;}
+          setCloudStatus("Đang thử lại • "+(e.getMessage()!=null&&e.getMessage().matches("HTTP [0-9]+")?e.getMessage():"Kiểm tra Internet"));}
     }
     void serve(){
         try{server=new ServerSocket(8765);while(running){Socket s=server.accept();workers.execute(()->handle(s));}}catch(Exception ignored){}
