@@ -13,7 +13,7 @@ import javax.net.ssl.HttpsURLConnection;
 final class UiUpdater {
     static final String SITE="https://cmhnst.github.io/TiaChop-TV/";
     static final String PUBLIC_KEY="MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEArflxAXkDscr11CIyZjqaq8RczcHi/SkZtoh6aW81eM45OKIuxqOcN+xCvv8roIQkEo8DGcf2vKWj6jsjKXATvDnZFBDJ58aE40F5HV8/NcutDiKx8NGqqj1WwUZ0HTYVC86j0Zl6QZI8vKRtqykh+erJjG9UK+TmpD7Zk7ZAr6wxTXx9lTib5FBKqxIQGuBNSk1QRmHLQfYQNYCcAirMpB1YN3Tg8ligA5Vq4cFsHzuILN+iOp/6xvXjsFM6YzwJJ2eStMgDVoJ3ndQ9pfbz5un5S0AUFaMFgi3Tr+UssfffzFkyp/Gouo3/dgF6nXm3gaQ9FSMDBV7uaAp7HnmipRwBAeElJVo440PSDLY6UwGQEHQMYHxqLXst8Hslb1NCh56VSg7UrrKoGwODD/IbXGBiWyIEfdn52yOCiySVAIV3xEN5GEoGWOdj9SLEiGleYfGfaHsTmWfhW96xOjMBo3P8ktpnaVdj7CBRL0U0kezkHxhvAaf4cWpMjlybWkaBAgMBAAE=";
-    static final int NATIVE_VERSION=4;
+    static final int NATIVE_VERSION=5;
     static final int MAX_UI=512*1024;
     static final class Bundle {
         final int version, apkVersion;

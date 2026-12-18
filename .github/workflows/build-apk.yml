@@ -30,11 +30,11 @@ jobs:
       - name: Build APK
         run: gradle --no-daemon :app:assembleRelease
       - name: Prepare unsigned release APK
-        run: cp app/build/outputs/apk/release/app-release-unsigned.apk TiaChop-TV-4.0-unsigned.apk
+        run: cp app/build/outputs/apk/release/app-release-unsigned.apk TiaChop-TV-4.1-unsigned.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: TiaChop-TV-4.0-unsigned
-          path: TiaChop-TV-4.0-unsigned.apk
+          name: TiaChop-TV-4.1-unsigned
+          path: TiaChop-TV-4.1-unsigned.apk
           if-no-files-found: error
       - name: Prepare signing tool
         run: cp "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" apksigner.jar

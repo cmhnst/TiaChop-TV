@@ -28,7 +28,16 @@ public class MainActivity extends Activity {
     final ExecutorService workers = Executors.newFixedThreadPool(4);
     final ScheduledExecutorService cloud = Executors.newSingleThreadScheduledExecutor();
     final ScheduledExecutorService ota = Executors.newSingleThreadScheduledExecutor();
-    volatile int uiVersion=1, latestApk=4;
+    volatile int uiVersion=4, latestApk=5;
+    FrameLayout rootView;
+    LinearLayout pairingOverlay;
+    ImageView pairingImage;
+    TextView pairingCountdown;
+    String activePair="", seenPairCommand="";
+    long pairingDeadline;
+    final Runnable pairingTick=new Runnable(){
+        public void run(){if(!running||activePair.isEmpty())return;long remaining=pairingDeadline-SystemClock.elapsedRealtime();if(remaining<=0){hidePairing();return;}pairingCountdown.setText("Tự ẩn sau "+((remaining+999)/1000)+" giây  •  Nhấn OK hoặc BACK để đóng");ui.postDelayed(this,250);}
+    };
     volatile String updateStatus="Đang kiểm tra cập nhật", apkUrl=UiUpdater.SITE;
     UiUpdater.Bundle pendingUi=null, goodUi=null;
     boolean loadingUi=false, notifiedApk=false;
@@ -39,8 +48,9 @@ public class MainActivity extends Activity {
     volatile long lastHeartbeat=0;
     String qrCacheId="", qrCache="";
     String tvId(){String saved=prefs.getString("autoUid","");return saved.isEmpty()?"Đang tạo mã TV":"TVA_"+saved;}
-    Bitmap qrBitmap(String device) throws Exception {
-        String url="https://cmhnst.github.io/TiaChop-TV/?tv="+device;
+    Bitmap qrBitmap(String device) throws Exception {return qrBitmap(device,"");}
+    Bitmap qrBitmap(String device,String pair) throws Exception {
+        String url="https://cmhnst.github.io/TiaChop-TV/?tv="+device+(pair.isEmpty()?"":"&pair="+pair);
         BitMatrix bits=new MultiFormatWriter().encode(url,BarcodeFormat.QR_CODE,320,320);
         Bitmap bmp=Bitmap.createBitmap(320,320,Bitmap.Config.ARGB_8888);
         int[] pixels=new int[320*320];
@@ -72,7 +82,7 @@ public class MainActivity extends Activity {
             prefs.edit().putString("device",id).apply();
         }
         if(pin.isEmpty()){byte[] bytes=new byte[16];new SecureRandom().nextBytes(bytes);pin=android.util.Base64.encodeToString(bytes,android.util.Base64.URL_SAFE|android.util.Base64.NO_WRAP|android.util.Base64.NO_PADDING);prefs.edit().putString("pin",pin).apply();}
-        try {state=new JSONObject(prefs.getString("state","{}"));}catch(Exception ignored){}
+        try {state=new JSONObject(prefs.getString("state","{}"));state.remove("qrCommand");state.remove("qrAck");}catch(Exception ignored){}
         screen=new WebView(this);
         screen.getSettings().setJavaScriptEnabled(true);
         screen.getSettings().setBlockNetworkLoads(true);
@@ -89,7 +99,7 @@ public class MainActivity extends Activity {
                     if(!"true".equals(result)&&candidate!=null){
                         pendingUi=null; loadingUi=false;updateStatus="Giao diện lỗi • dùng bản dự phòng";
                         if(goodUi!=null){pendingUi=goodUi;goodUi=null;loadingUi=true;v.loadDataWithBaseURL(null,pendingUi.html,"text/html","UTF-8",null);}
-                        else {prefs.edit().remove("otaManifest").remove("otaHtml").apply();uiVersion=1;v.loadUrl("file:///android_asset/display.html");}
+                        else {prefs.edit().remove("otaManifest").remove("otaHtml").apply();uiVersion=4;v.loadUrl("file:///android_asset/display.html");}
                         return;
                     }
                     if(candidate!=null){goodUi=candidate;uiVersion=candidate.version;updateStatus="Giao diện v"+uiVersion+" đã cập nhật";ota.execute(()->UiUpdater.persist(prefs,candidate));}
@@ -97,9 +107,9 @@ public class MainActivity extends Activity {
                 });
             }
         });
-        setContentView(screen); immersive();
+        rootView=new FrameLayout(this);rootView.addView(screen,new FrameLayout.LayoutParams(-1,-1));setContentView(rootView); immersive();
         UiUpdater.Bundle cached=UiUpdater.cached(prefs);
-        if(cached!=null){pendingUi=cached;loadingUi=true;screen.loadDataWithBaseURL(null,cached.html,"text/html","UTF-8",null);}
+        if(cached!=null&&cached.version>=4){pendingUi=cached;loadingUi=true;screen.loadDataWithBaseURL(null,cached.html,"text/html","UTF-8",null);}
         else screen.loadUrl("file:///android_asset/display.html");
         ota.scheduleWithFixedDelay(this::checkUpdates,1,60,TimeUnit.SECONDS);
         new Thread(this::serve,"lan-http").start();
@@ -114,7 +124,7 @@ public class MainActivity extends Activity {
             ui.post(()->{
                 if(!running)return;
                 if(b.apkVersion>UiUpdater.NATIVE_VERSION&&!notifiedApk){
-                    notifiedApk=true;Toast.makeText(this,"Có bản APK mới • nhấn OK để xem",Toast.LENGTH_LONG).show();
+                    notifiedApk=true;Toast.makeText(this,"Có bản APK mới • giữ OK để xem",Toast.LENGTH_LONG).show();
                 }
                 if(b.version>uiVersion&&!loadingUi){pendingUi=b;loadingUi=true;updateStatus="Đang áp dụng giao diện v"+b.version;screen.loadDataWithBaseURL(null,b.html,"text/html","UTF-8",null);}
                 else if(!loadingUi)updateStatus="Giao diện v"+uiVersion+" • đã kiểm tra";
@@ -122,9 +132,55 @@ public class MainActivity extends Activity {
         }catch(Exception e){updateStatus="Giữ giao diện hiện tại • thử lại sau";}
     }
     void immersive(){getWindow().getDecorView().setSystemUiVisibility(5894);}
-    @Override public boolean onKeyDown(int key,KeyEvent e){
-        if(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER||key==KeyEvent.KEYCODE_MENU){settings();return true;}
-        return super.onKeyDown(key,e);
+    @Override public boolean dispatchKeyEvent(KeyEvent e){
+        int key=e.getKeyCode();
+        if(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER||key==KeyEvent.KEYCODE_NUMPAD_ENTER){
+            if(e.getAction()==KeyEvent.ACTION_UP&&!e.isCanceled()){
+                if(e.getEventTime()-e.getDownTime()>=700){hidePairing();settings();}
+                else if(!activePair.isEmpty())hidePairing();
+                else showPairing(java.util.UUID.randomUUID().toString().replace("-",""),60000);
+            }
+            return true;
+        }
+        if(key==KeyEvent.KEYCODE_MENU){if(e.getAction()==KeyEvent.ACTION_UP){hidePairing();settings();}return true;}
+        if(key==KeyEvent.KEYCODE_BACK&&!activePair.isEmpty()){if(e.getAction()==KeyEvent.ACTION_UP)hidePairing();return true;}
+        return super.dispatchKeyEvent(e);
+    }
+    boolean validPair(String id){return id!=null&&id.matches("[A-Za-z0-9_-]{16,64}");}
+    void showPairing(String id,long duration){
+        if(!running||!validPair(id)||duration<=0)return;
+        if(!tvId().startsWith("TVA_")){Toast.makeText(this,"TV đang kết nối Firebase, hãy thử lại",Toast.LENGTH_LONG).show();return;}
+        hidePairing();
+        try{
+            Bitmap bitmap=qrBitmap(tvId(),id);
+            LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setGravity(Gravity.CENTER);panel.setBackgroundColor(0xff101a2c);panel.setPadding(24,10,24,10);
+            TextView title=new TextView(this);title.setText("⚡ TIA CHỚP TV – KẾT NỐI");title.setTextColor(0xffffcf49);title.setTextSize(28);title.setGravity(Gravity.CENTER);panel.addView(title);
+            ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setBackgroundColor(0xffffffff);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            int size=Math.max(160,Math.min(getResources().getDisplayMetrics().widthPixels/2,(int)(getResources().getDisplayMetrics().heightPixels*0.56)));
+            LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(size,size);ip.setMargins(0,10,0,10);panel.addView(image,ip);
+            TextView idView=new TextView(this);idView.setText(tvId());idView.setTextColor(0xffffffff);idView.setTextSize(18);idView.setGravity(Gravity.CENTER);panel.addView(idView);
+            TextView prompt=new TextView(this);prompt.setText("Quét QR bằng điện thoại • Đăng nhập để điều khiển");prompt.setTextColor(0xffd6e0f0);prompt.setTextSize(17);prompt.setGravity(Gravity.CENTER);panel.addView(prompt);
+            TextView timer=new TextView(this);timer.setTextColor(0xffd6e0f0);timer.setTextSize(15);timer.setGravity(Gravity.CENTER);panel.addView(timer);
+            pairingOverlay=panel;pairingImage=image;pairingCountdown=timer;activePair=id;pairingDeadline=SystemClock.elapsedRealtime()+Math.min(duration,60000);
+            rootView.addView(panel,new FrameLayout.LayoutParams(-1,-1));pairingTick.run();
+        }catch(Exception ex){hidePairing();Toast.makeText(this,"Không tạo được mã QR",Toast.LENGTH_SHORT).show();}
+    }
+    void hidePairing(){
+        ui.removeCallbacks(pairingTick);activePair="";
+        if(pairingOverlay!=null){rootView.removeView(pairingOverlay);pairingOverlay=null;}
+        if(pairingImage!=null){pairingImage.setImageDrawable(null);pairingImage=null;}
+        pairingCountdown=null;
+    }
+    void processPairing(JSONObject command,JSONObject ack){
+        String ackId=ack==null?"":ack.optString("id","");
+        if(command!=null){
+            String id=command.optString("id","");long age=System.currentTimeMillis()-command.optLong("at",0);
+            if(validPair(id)&&!id.equals(seenPairCommand)){
+                seenPairCommand=id;
+                if(age>=-5000&&age<60000&&!id.equals(ackId))showPairing(id,Math.min(60000,60000-age));
+            }
+        }
+        if(!activePair.isEmpty()&&activePair.equals(ackId))hidePairing();
     }
     String localAddress(){
         try{for(NetworkInterface n:Collections.list(NetworkInterface.getNetworkInterfaces()))for(InetAddress a:Collections.list(n.getInetAddresses()))if(a instanceof Inet4Address && !a.isLoopbackAddress() && a.isSiteLocalAddress())return a.getHostAddress();}catch(Exception ignored){}
@@ -134,7 +190,7 @@ public class MainActivity extends Activity {
     synchronized void update(JSONObject j){state=j;prefs.edit().putString("state",j.toString()).apply();render();}
     void settings(){
         LinearLayout p=new LinearLayout(this);p.setOrientation(1);p.setPadding(32,12,32,12);
-        TextView info=new TextView(this);info.setText("ID TV: "+tvId()+"\nCloud: "+cloudStatus+"\nAPK 4.0 • Giao diện v"+uiVersion+"\n"+updateStatus+"\nQuét QR trên website đã đăng nhập để điều khiển.");p.addView(info);
+        TextView info=new TextView(this);info.setText("ID TV: "+tvId()+"\nCloud: "+cloudStatus+"\nAPK 4.1 • Giao diện v"+uiVersion+"\n"+updateStatus+"\nQuét QR trên website đã đăng nhập để điều khiển.");p.addView(info);
         if(tvId().startsWith("TVA_")){ImageView qr=new ImageView(this);try{qr.setImageBitmap(qrBitmap(tvId()));}catch(Exception ignored){}
         LinearLayout.LayoutParams q=new LinearLayout.LayoutParams(240,240);q.gravity=Gravity.CENTER_HORIZONTAL;p.addView(qr,q);}
         TextView lanInfo=new TextView(this);lanInfo.setText("Cùng Wi-Fi: http://"+localAddress()+":8765\nMã ghép nối LAN: "+pin);p.addView(lanInfo);
@@ -190,11 +246,11 @@ public class MainActivity extends Activity {
             String root=DEFAULT_DB+"/pairedDevices/"+uid;
             String auth="?auth="+URLEncoder.encode(idToken,"UTF-8");
             if(System.currentTimeMillis()-lastHeartbeat>10000){
-                JSONObject heartbeat=new JSONObject().put("at",new JSONObject().put(".sv","timestamp")).put("version","4.0");
+                JSONObject heartbeat=new JSONObject().put("at",new JSONObject().put(".sv","timestamp")).put("version","4.1");
                 request("PUT",root+"/presence.json"+auth,heartbeat.toString(),"application/json");lastHeartbeat=System.currentTimeMillis();
             }
             JSONObject j=request("GET",root+".json"+auth,null,null);
-            if(j!=null){j.remove("presence");if(j.has("mode")&&!j.toString().equals(lastCloud)){lastCloud=j.toString();update(j);}}
+            if(j!=null){JSONObject command=j.optJSONObject("qrCommand"),ack=j.optJSONObject("qrAck");ui.post(()->{if(running)processPairing(command,ack);});j.remove("presence");j.remove("qrCommand");j.remove("qrAck");if(j.has("mode")&&!j.toString().equals(lastCloud)){lastCloud=j.toString();update(j);}}
             setCloudStatus("Đã kết nối • Quét QR để điều khiển");
         }catch(Exception e){if(e.getMessage()!=null&&e.getMessage().contains("HTTP 401")){expiry=0;}
           setCloudStatus("Đang thử lại • "+(e.getMessage()!=null&&e.getMessage().matches("HTTP [0-9]+")?e.getMessage():"Kiểm tra Internet"));}
@@ -218,5 +274,5 @@ public class MainActivity extends Activity {
         reply(out,404,"text/plain",new byte[0]);}catch(Exception ignored){}
     }
     void reply(OutputStream out,int code,String mime,byte[] b)throws IOException{String header="HTTP/1.1 "+code+" "+(code==200?"OK":"Error")+"\r\nContent-Type: "+mime+"\r\nContent-Length: "+b.length+"\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n";out.write(header.getBytes(StandardCharsets.US_ASCII));out.write(b);out.flush();}
-    @Override protected void onDestroy(){running=false;try{if(server!=null)server.close();}catch(Exception ignored){}workers.shutdownNow();cloud.shutdownNow();ota.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){running=false;hidePairing();try{if(server!=null)server.close();}catch(Exception ignored){}workers.shutdownNow();cloud.shutdownNow();ota.shutdownNow();super.onDestroy();}
 }
