@@ -1,0 +1,43 @@
+TIA CHỚP TV 1.0 – MÃ NGUỒN ANDROID TV
+====================================
+Đây là hệ thống riêng, không dùng dữ liệu thật hoặc quyền truy cập của website Remote TV Cloud.
+
+A. Tạo APK
+1. Cài Android Studio, JDK 17 và Android SDK Platform 35 trên máy tính.
+2. Giải nén ZIP, mở thư mục TiaChop-TV trong Android Studio, đồng bộ Gradle.
+   Dự án dùng Android Gradle Plugin 8.7.3; chọn Gradle 8.9 nếu IDE yêu cầu.
+3. Chọn Build > Build Bundle(s) / APK(s) > Build APK(s).
+4. APK debug thường nằm tại app/build/outputs/apk/debug/app-debug.apk.
+5. Cài bằng trình cài APK trên Android TV hoặc adb install app-debug.apk.
+Dự án chưa được biên dịch hay kiểm thử trên TV thực vì môi trường tạo không có Android SDK/JDK compiler/Gradle.
+Không có APK bên trong ZIP.
+
+B. Cùng mạng Wi-Fi
+1. Mở Tia Chớp TV và giữ ứng dụng chạy.
+2. Nhấn OK trên remote, xem địa chỉ IP và mã ghép nối.
+3. Điện thoại dùng cùng mạng Wi-Fi, mở http://IP-CUA-TV:8765 bằng trình duyệt.
+4. Nhập mã ghép nối > Kết nối > nhập 3 dòng chữ/ảnh/màu/tốc độ > Cập nhật lên TV.
+Điều khiển LAN dùng HTTP, chỉ dùng mạng Wi-Fi tin cậy. Không mở cổng 8765 qua Internet.
+Tốc độ là thời gian một lượt chạy (giây). Ảnh tối đa 2 MB.
+
+C. Qua Internet (Firebase riêng)
+1. Tạo Firebase project thuộc quyền quản lý của bạn. Bật Authentication > Email/Password.
+2. Tạo người dùng (email và mật khẩu) trong Firebase Authentication.
+3. Tạo Realtime Database và áp dụng firebase-rules.json. Không bật quyền truy cập công khai.
+4. Thêm ứng dụng Web trong project để lấy Web API key và URL Realtime Database.
+5. TV: nhấn OK; nhập URL, key, email, mật khẩu và ID (ví dụ TV_01), chọn Kết nối Cloud.
+6. Điện thoại: mở Dieu-khien-TV.html trong trình duyệt thật hoặc đưa file lên hosting HTTPS riêng.
+   Chọn Firebase qua Internet, nhập cùng thông tin và ID TV. Kết nối rồi cập nhật.
+7. TV truy vấn dữ liệu khoảng mỗi 3 giây; phải đăng nhập lại khi ứng dụng TV khởi động lại.
+   Mật khẩu không được lưu ở TV; phiên TV tự làm mới trong thời gian ứng dụng chạy.
+8. Chế độ Internet thử nghiệm sử dụng REST, không cần quyền public database.
+   Mỗi tài khoản quản lý các ID TV thuộc dữ liệu của chính mình.
+9. Khi bật cả hai, bản cập nhật Cloud mới có thể ghi đè màn hình từ LAN;
+   muốn chỉ dùng LAN, chọn Ngắt Cloud. Không có đồng bộ ngược LAN lên Cloud.
+
+D. Tích hợp website cũ
+Website https://web-eta-beige.vercel.app/ sử dụng Flutter + Firebase. Chưa có project Firebase
+được cấp quyền, cấu trúc đường dẫn, schema, hoặc cơ chế xác thực của web cũ.
+Để kết nối chính xác, cung cấp mã nguồn điều khiển hoặc tài liệu API/schema và xác nhận có quyền sử dụng.
+Không gửi mật khẩu tài khoản, khóa quản trị/service account hoặc bí mật API trong chat.
+Bản này dùng cấu trúc riêng: users/{uid}/devices/{id}.

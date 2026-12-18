@@ -1,2 +1,2 @@
 # Tia Chớp TV
-Android TV display and remote controller.
+Ứng dụng Android TV và bộ điều khiển Wi-Fi/Firebase. Xem HUONG-DAN.txt.
