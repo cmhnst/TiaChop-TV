@@ -32,23 +32,16 @@ jobs:
       - name: Verify APK signature
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk TiaChop-TV-3.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk TiaChop-TV-4.0-unsigned.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: TiaChop-TV-3.0
-          path: TiaChop-TV-3.0.apk
+          name: TiaChop-TV-4.0-unsigned
+          path: TiaChop-TV-4.0-unsigned.apk
           if-no-files-found: error
-      - name: Prepare QR decoder
-        run: |
-          npm pack jsqr@1.4.0 --pack-destination /tmp
-          mkdir -p qr-vendor
-          tar -xzf /tmp/jsqr-1.4.0.tgz --strip-components=2 -C qr-vendor package/dist/jsQR.js
-          tar -xOf /tmp/jsqr-1.4.0.tgz package/LICENSE > qr-vendor/jsQR-LICENSE.txt
-          test -s qr-vendor/jsQR.js
+      - name: Prepare signing tool
+        run: cp "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" apksigner.jar
       - uses: actions/upload-artifact@v4
         with:
-          name: QR-decoder
-          path: |
-            qr-vendor/jsQR.js
-            qr-vendor/jsQR-LICENSE.txt
+          name: APK-signing-tool
+          path: apksigner.jar
           if-no-files-found: error

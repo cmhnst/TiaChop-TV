@@ -27,6 +27,11 @@ public class MainActivity extends Activity {
     volatile boolean running = true;
     final ExecutorService workers = Executors.newFixedThreadPool(4);
     final ScheduledExecutorService cloud = Executors.newSingleThreadScheduledExecutor();
+    final ScheduledExecutorService ota = Executors.newSingleThreadScheduledExecutor();
+    volatile int uiVersion=1, latestApk=4;
+    volatile String updateStatus="Đang kiểm tra cập nhật", apkUrl=UiUpdater.SITE;
+    UiUpdater.Bundle pendingUi=null, goodUi=null;
+    boolean loadingUi=false, notifiedApk=false;
     android.content.SharedPreferences prefs;
     String pin;
     static final String DEFAULT_DB="https://ai-tool-df544-default-rtdb.asia-southeast1.firebasedatabase.app";
@@ -70,15 +75,51 @@ public class MainActivity extends Activity {
         try {state=new JSONObject(prefs.getString("state","{}"));}catch(Exception ignored){}
         screen=new WebView(this);
         screen.getSettings().setJavaScriptEnabled(true);
+        screen.getSettings().setBlockNetworkLoads(true);
+        screen.getSettings().setAllowFileAccess(false);
+        screen.getSettings().setAllowContentAccess(false);
         screen.getSettings().setAllowFileAccessFromFileURLs(false);
         screen.getSettings().setAllowUniversalAccessFromFileURLs(false);
         screen.setWebViewClient(new WebViewClient(){
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r){return !r.getUrl().toString().startsWith("file:///android_asset/");}
-            @Override public void onPageFinished(WebView v,String url){render();}
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r){return true;}
+            @Override public void onPageFinished(WebView v,String url){
+                UiUpdater.Bundle candidate=pendingUi;
+                v.evaluateJavascript("typeof window.showState === 'function'", result->{
+                    if(candidate!=pendingUi)return;
+                    if(!"true".equals(result)&&candidate!=null){
+                        pendingUi=null; loadingUi=false;updateStatus="Giao diện lỗi • dùng bản dự phòng";
+                        if(goodUi!=null){pendingUi=goodUi;goodUi=null;loadingUi=true;v.loadDataWithBaseURL(null,pendingUi.html,"text/html","UTF-8",null);}
+                        else {prefs.edit().remove("otaManifest").remove("otaHtml").apply();uiVersion=1;v.loadUrl("file:///android_asset/display.html");}
+                        return;
+                    }
+                    if(candidate!=null){goodUi=candidate;uiVersion=candidate.version;updateStatus="Giao diện v"+uiVersion+" đã cập nhật";ota.execute(()->UiUpdater.persist(prefs,candidate));}
+                    pendingUi=null;loadingUi=false;render();
+                });
+            }
         });
-        setContentView(screen); immersive(); screen.loadUrl("file:///android_asset/display.html");
+        setContentView(screen); immersive();
+        UiUpdater.Bundle cached=UiUpdater.cached(prefs);
+        if(cached!=null){pendingUi=cached;loadingUi=true;screen.loadDataWithBaseURL(null,cached.html,"text/html","UTF-8",null);}
+        else screen.loadUrl("file:///android_asset/display.html");
+        ota.scheduleWithFixedDelay(this::checkUpdates,1,60,TimeUnit.SECONDS);
         new Thread(this::serve,"lan-http").start();
         cloud.scheduleWithFixedDelay(this::pollCloud,0,3,TimeUnit.SECONDS);
+    }
+    void checkUpdates(){
+        if(!running)return;
+        try{
+            UiUpdater.Bundle b=UiUpdater.download();
+            if(!running)return;
+            latestApk=b.apkVersion;apkUrl=b.apkUrl;
+            ui.post(()->{
+                if(!running)return;
+                if(b.apkVersion>UiUpdater.NATIVE_VERSION&&!notifiedApk){
+                    notifiedApk=true;Toast.makeText(this,"Có bản APK mới • nhấn OK để xem",Toast.LENGTH_LONG).show();
+                }
+                if(b.version>uiVersion&&!loadingUi){pendingUi=b;loadingUi=true;updateStatus="Đang áp dụng giao diện v"+b.version;screen.loadDataWithBaseURL(null,b.html,"text/html","UTF-8",null);}
+                else if(!loadingUi)updateStatus="Giao diện v"+uiVersion+" • đã kiểm tra";
+            });
+        }catch(Exception e){updateStatus="Giữ giao diện hiện tại • thử lại sau";}
     }
     void immersive(){getWindow().getDecorView().setSystemUiVisibility(5894);}
     @Override public boolean onKeyDown(int key,KeyEvent e){
@@ -89,15 +130,17 @@ public class MainActivity extends Activity {
         try{for(NetworkInterface n:Collections.list(NetworkInterface.getNetworkInterfaces()))for(InetAddress a:Collections.list(n.getInetAddresses()))if(a instanceof Inet4Address && !a.isLoopbackAddress() && a.isSiteLocalAddress())return a.getHostAddress();}catch(Exception ignored){}
         return "Không có Wi-Fi";
     }
-    void render(){ui.post(()->{if(screen!=null&&running)screen.evaluateJavascript("window.showState("+state.toString()+","+JSONObject.quote(localAddress())+","+JSONObject.quote(qrData())+","+JSONObject.quote(tvId())+","+JSONObject.quote(cloudStatus)+")",null);});}
+    void render(){ui.post(()->{if(screen!=null&&running&&!loadingUi)screen.evaluateJavascript("window.showState("+state.toString()+","+JSONObject.quote(localAddress())+","+JSONObject.quote(qrData())+","+JSONObject.quote(tvId())+","+JSONObject.quote(cloudStatus)+")",null);});}
     synchronized void update(JSONObject j){state=j;prefs.edit().putString("state",j.toString()).apply();render();}
     void settings(){
         LinearLayout p=new LinearLayout(this);p.setOrientation(1);p.setPadding(32,12,32,12);
-        TextView info=new TextView(this);info.setText("ID TV: "+tvId()+"\nCloud: "+cloudStatus+"\nQuét QR trên website đã đăng nhập để điều khiển.");p.addView(info);
+        TextView info=new TextView(this);info.setText("ID TV: "+tvId()+"\nCloud: "+cloudStatus+"\nAPK 4.0 • Giao diện v"+uiVersion+"\n"+updateStatus+"\nQuét QR trên website đã đăng nhập để điều khiển.");p.addView(info);
         if(tvId().startsWith("TVA_")){ImageView qr=new ImageView(this);try{qr.setImageBitmap(qrBitmap(tvId()));}catch(Exception ignored){}
         LinearLayout.LayoutParams q=new LinearLayout.LayoutParams(240,240);q.gravity=Gravity.CENTER_HORIZONTAL;p.addView(qr,q);}
         TextView lanInfo=new TextView(this);lanInfo.setText("Cùng Wi-Fi: http://"+localAddress()+":8765\nMã ghép nối LAN: "+pin);p.addView(lanInfo);
-        new AlertDialog.Builder(this).setTitle("Tia Chớp TV – Ghép nối").setView(p).setPositiveButton("Đóng",null).setNeutralButton("Kết nối lại",(d,w)->cloud.execute(()->{lastHeartbeat=0;pollCloud();})).show();
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Tia Chớp TV – Ghép nối").setView(p).setPositiveButton("Đóng",null).setNeutralButton("Kiểm tra cập nhật",(d,w)->{ota.execute(this::checkUpdates);cloud.execute(()->{lastHeartbeat=0;pollCloud();});Toast.makeText(this,"Đang kiểm tra bản cập nhật",Toast.LENGTH_SHORT).show();});
+        if(latestApk>UiUpdater.NATIVE_VERSION)dialog.setNegativeButton("Tải APK mới",(d,w)->{try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(apkUrl)));}catch(Exception e){Toast.makeText(this,"Mở website điều khiển trên điện thoại để tải APK",Toast.LENGTH_LONG).show();}});
+        dialog.show();
     }
     javax.crypto.SecretKey sessionKey() throws Exception {
         java.security.KeyStore ks=java.security.KeyStore.getInstance("AndroidKeyStore");ks.load(null);
@@ -147,7 +190,7 @@ public class MainActivity extends Activity {
             String root=DEFAULT_DB+"/pairedDevices/"+uid;
             String auth="?auth="+URLEncoder.encode(idToken,"UTF-8");
             if(System.currentTimeMillis()-lastHeartbeat>10000){
-                JSONObject heartbeat=new JSONObject().put("at",new JSONObject().put(".sv","timestamp")).put("version","3.0");
+                JSONObject heartbeat=new JSONObject().put("at",new JSONObject().put(".sv","timestamp")).put("version","4.0");
                 request("PUT",root+"/presence.json"+auth,heartbeat.toString(),"application/json");lastHeartbeat=System.currentTimeMillis();
             }
             JSONObject j=request("GET",root+".json"+auth,null,null);
@@ -175,5 +218,5 @@ public class MainActivity extends Activity {
         reply(out,404,"text/plain",new byte[0]);}catch(Exception ignored){}
     }
     void reply(OutputStream out,int code,String mime,byte[] b)throws IOException{String header="HTTP/1.1 "+code+" "+(code==200?"OK":"Error")+"\r\nContent-Type: "+mime+"\r\nContent-Length: "+b.length+"\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n";out.write(header.getBytes(StandardCharsets.US_ASCII));out.write(b);out.flush();}
-    @Override protected void onDestroy(){running=false;try{if(server!=null)server.close();}catch(Exception ignored){}workers.shutdownNow();cloud.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){running=false;try{if(server!=null)server.close();}catch(Exception ignored){}workers.shutdownNow();cloud.shutdownNow();ota.shutdownNow();super.onDestroy();}
 }
