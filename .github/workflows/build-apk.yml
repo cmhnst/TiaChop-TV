@@ -2,6 +2,11 @@ name: Build Android TV APK
 on:
   push:
     branches: [ main ]
+    paths:
+      - 'app/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,7 +22,6 @@ jobs:
           java-version: '17'
       - name: Check Android SDK
         run: |
-          echo "$ANDROID_HOME"
           test -f "$ANDROID_HOME/platforms/android-35/android.jar" || sdkmanager "platforms;android-35"
           test -f "$ANDROID_HOME/build-tools/35.0.0/apksigner" || sdkmanager "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
@@ -28,9 +32,23 @@ jobs:
       - name: Verify APK signature
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk TiaChop-TV.apk
+          cp app/build/outputs/apk/debug/app-debug.apk TiaChop-TV-2.0.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: TiaChop-TV
-          path: TiaChop-TV.apk
+          name: TiaChop-TV-2.0
+          path: TiaChop-TV-2.0.apk
+          if-no-files-found: error
+      - name: Prepare QR decoder
+        run: |
+          npm pack jsqr@1.4.0 --pack-destination /tmp
+          mkdir -p qr-vendor
+          tar -xzf /tmp/jsqr-1.4.0.tgz --strip-components=2 -C qr-vendor package/dist/jsQR.js
+          tar -xOf /tmp/jsqr-1.4.0.tgz package/LICENSE > qr-vendor/jsQR-LICENSE.txt
+          test -s qr-vendor/jsQR.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QR-decoder
+          path: |
+            qr-vendor/jsQR.js
+            qr-vendor/jsQR-LICENSE.txt
           if-no-files-found: error
